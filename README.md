@@ -1,0 +1,76 @@
+# DSH 轨迹优化
+
+## 第一条 · 决策前补试算
+
+钩子挂在 DSH 的 `tools/pre-execute`。路口调度模拟中，`commit_schedule` 可以提交放行计划，也可以提交空计划等待。钩子根据该次调用的参数和当前路况，判断是否缺少相关试算。[路口调度原始轨迹对照](https://github.com/karminski/deepseek-v4.1-flash-1017-issue-pov/blob/main/deepseek-flash-r19-vs-1017-behavior-comparison-2026-10-17.md)
+
+- 放行计划按原参数试算，保留车辆、车道批次、速度设置和行人相位。空计划优先试算预计在等待期间耗尽耐心的停线候选车，否则试算一辆停线候选车。
+- 试算工具可用且仍有额度时，每个状态最多补一次 `dry_run_admit`。同一状态下，模型在前一步已经收到匹配的试算结果时，可以直接提交。
+- 命中时，原提交停在派发之前。试算通过同一 Agent 的工具注册表运行，结果以原提交的工具反馈写回当前会话。该回合的下一次模型请求读取反馈后重新决策。[DSH 工具执行与钩子](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.md)
+
+### 接入已有路口调度工具
+
+在挂载 `commit_schedule` 和 `dry_run_admit` 的 DSH 组合中注册插件。
+
+```js
+import { previewBeforeCommit } from './preview-before-commit.mjs'
+
+await ctx.plugin(previewBeforeCommit((agent) => activeDecisions.get(agent)))
+```
+
+`activeDecisions` 由调度工具的接入层维护。活跃决策提供以下数据。
+
+| 字段 | 值 |
+| --- | --- |
+| `id` | 唯一的状态标识。影响试算结论的路况变化时更新 |
+| `observation` | 提供给该 Agent 的同一份路况，含 `stoplineCandidates` 和 `driverAlerts` |
+| `dryRunsRemaining` | 调度运行器记录的当前试算余量 |
+
+当前会话没有待决策的路况时，读取函数返回 `undefined`。
+
+### 回放验证
+
+```powershell
+npm.cmd ci
+npm.cmd test
+```
+
+回放运行 DSH `0.2.2-rc.5` 的真实 Agent 循环和工具注册表，模型响应与路况由固定测试数据提供。回放覆盖空提交前拦截、直接放行前拦截、试算拒绝后等待、同一模型步骤同时请求试算和提交，以及额度耗尽和工具不可用。断言每次回放只有一个会话和一个回合，后续模型请求仍携带原始用户消息。
+
+## 第二条 · 压缩后重读工作区正本
+
+钩子从会话日志识别最近一次成功的 `compaction/end`。DSH 在发送下一次模型请求前刷新运行态上下文，钩子在此处重读当前任务需要的文件，并把实际内容追加进同一个会话。单个活跃会话每个压缩检查点读取一次，更新后的正本用于后续决策。[DSH 压缩事件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/compaction.md)
+
+在负责当前任务的 Agent 作用域注册插件，并明确指定该任务依赖的正本。读取函数同步返回小型本地文件的路径和内容，空列表表示没有适用的正本。
+
+```js
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { reloadAfterCompaction } from './reload-after-compaction.mjs'
+
+await agentCtx.plugin(reloadAfterCompaction((agent) => {
+  const root = agent.session.header.cwd
+  if (!root) return []
+  const path = 'docs/reporting.md'
+  return [{ path, content: readFileSync(join(root, path), 'utf8') }]
+}))
+```
+
+`npm.cmd test` 会调用真实的 DSH 压缩引擎，从同一个压缩检查点恢复两条分支。测试模型用固定响应比较第一步动作，并检查挂钩分支后续请求继续携带正本，且只补读一次。
+
+## 第三条 · 确认后执行指定动作
+
+用户已经要求某个动作须经确认时，在对应 Agent 的作用域挂载确认钩子。钩子在该工具派发前提交 DSH 原生审批，确认信息来自当前调用参数。批准只作用于这一调用，结果返回原会话。同批次受到确认约束的调用各自审批。[DSH 单次审批](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/approval.md)
+
+```js
+import { confirmBeforeAction } from './confirm-before-action.mjs'
+
+await agentCtx.plugin(confirmBeforeAction({
+  tool: 'simulate_publish',
+  describeScope: ({ target, revision }) => `拟将版本 ${revision} 发布到 ${target}。`,
+}))
+```
+
+接入层根据用户约定选择挂载时机和工具名。审批前展示的范围应包含目标、版本及影响动作的关键参数。接收确认使用组合里已挂载的 DSH 审批渠道。拒绝、取消和渠道缺失都会阻止执行。
+
+`npm.cmd test` 使用真实的 DSH 审批服务和执行循环。模拟审批分别处理两个发布调用，并检查原回合等待期间的副作用、两次审批各自的调用 ID、取消后的迟到批准，以及无审批渠道时的结果。
