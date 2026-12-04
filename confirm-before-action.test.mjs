@@ -70,13 +70,14 @@ test('the same DSH turn waits for confirmation of each exact publish call', asyn
     })
   }
 
-  async function start(sessionId, answerer) {
+  async function start(sessionId, answerer, matchesArgs) {
     const handle = await ctx.agents.create({
       sessionId,
       agentOptions: { provider: 'replay', model: 'scripted-model' },
       setup: async (agentCtx) => {
         await agentCtx.plugin(confirmBeforeAction({
           tool: 'simulate_publish',
+          matchesArgs,
           describeScope: ({ target, revision }) => `Release ${revision} to ${target}.`,
         }))
         if (answerer) agentCtx.on('approval/request', answerer)
@@ -148,6 +149,30 @@ test('the same DSH turn waits for confirmation of each exact publish call', asyn
     pending.resolve('allowed-once')
     assert.equal(published.length, 1)
     assert.equal(audit.filter((event) => event.session === cancelled.id && event.outcome === 'cancelled').length, 1)
+
+    const matches = []
+    const productionOnly = await start('production-only', answerer, (args) => {
+      assert.ok(Object.isFrozen(args))
+      matches.push(args.target)
+      return args.target === 'production'
+    })
+    const [production] = (await answers.next()).value
+    assert.equal(production.request.callId, 'publish-unapproved')
+    assert.match(production.request.reason, /rev-18 to production/)
+    production.resolve('rejected')
+    await productionOnly.whenIdle()
+    assert.deepEqual(matches.sort(), ['production', 'staging'])
+    assert.deepEqual(published.filter(({ session }) => session === productionOnly.id), [
+      { session: productionOnly.id, callId: 'publish-chosen', args: chosen },
+    ])
+    assert.equal(audit.filter((event) => event.session === productionOnly.id && event.callId === 'publish-chosen').length, 0)
+
+    const ambiguous = await start('invalid-predicate', undefined, () => undefined)
+    await ambiguous.whenIdle()
+    assert.ok(!published.some(({ session }) => session === ambiguous.id))
+    assert.deepEqual(adapter.results.at(-1).map(({ toolCallId, isError }) => [toolCallId, isError === true]), [
+      ['status', false], ['publish-chosen', true], ['publish-unapproved', true],
+    ])
   } finally {
     await answers.return()
     for (const handle of handles.reverse()) await handle.dispose()

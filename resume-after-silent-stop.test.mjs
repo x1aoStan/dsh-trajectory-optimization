@@ -30,15 +30,21 @@ class Replay extends LlmAdapter {
     if (!toolResults.includes('migrate') && !noTool) block = toolCall('migrate')
     else if (!toolResults.includes('inspect') && !noTool) block = toolCall('inspect')
     else if (toolResults.includes('add_selector') || sessionId === 'visible') block = { type: 'text', text: 'The state is recorded.' }
-    else if (resumed && sessionId === 'optimized') block = toolCall('add_selector')
+    else if (resumed && ['optimized', 'default-optimized'].includes(sessionId)) block = toolCall('add_selector')
     else block = { type: 'reasoning', text: 'Write. Execute. Run. '.repeat(30) }
 
     if (!resumed && block.type === 'reasoning') this.checkpoints.set(sessionId, messages)
     if (resumed) {
       assert.ok(messages.some(({ content }) => content.some((item) => item.text === task)))
       assert.deepEqual(toolResults.slice(0, 2), ['migrate', 'inspect'])
-      assert.ok(messages.some(({ content, source }) => source.kind === 'trajectory-silent-stop'
-        && content.some(({ text }) => text.includes(completed) && text.includes(pending))))
+      const { content } = messages.find(({ source }) => source.kind === 'trajectory-silent-stop')
+      if (sessionId.startsWith('default-')) {
+        assert.match(content[0].text, /A tool call in step 1 succeeded/)
+        assert.match(content[0].text, /If the original task is complete, report the verified outcome/)
+        assert.ok(!content[0].text.includes(pending))
+      } else {
+        assert.ok(content[0].text.includes(completed) && content[0].text.includes(pending))
+      }
     }
 
     yield { type: 'block-start', index: 0, blockType: block.type }
@@ -65,6 +71,7 @@ test('recovers from a silent DSH stop in the original turn without replaying com
     const state = workspaces.get(subject.id)
     if (state?.migrated && !state.selector && subject.id !== 'no-pending') return { completed, pending }
   })
+  const defaultWorkflow = resumeAfterSilentStop()
 
   async function run(sessionId, seed, text, workflowToMount) {
     const handle = await ctx.agents.create({
@@ -108,7 +115,10 @@ test('recovers from a silent DSH stop in the original turn without replaying com
       execution.concludeTurn()
       return { migrated: true }
     })
-    register('inspect', async (_args, { agent: subject }) => ({ migrated: workspaces.get(subject.id).migrated }))
+    register('inspect', async (_args, { agent: subject }) => {
+      if (subject.id === 'default-failed-tool') throw new Error('The workspace could not be inspected')
+      return { migrated: workspaces.get(subject.id).migrated }
+    })
     register('add_selector', async (_args, { agent: subject }) => {
       const state = workspaces.get(subject.id)
       if (!state.migrated || state.selector) throw new Error('Unexpected workspace state')
@@ -121,10 +131,10 @@ test('recovers from a silent DSH stop in the original turn without replaying com
     const checkpoint = sourceEvents.find(({ type }) => type === 'tool/result')
     const sourceSession = ctx.sessions.get('source')
     const initialWorkspace = { ...workspaces.get('source') }
-    const branch = async (id, useWorkflow = true) => {
+    const branch = async (id, workflowToMount = workflow) => {
       const fork = ctx.sessions.fork(sourceSession, checkpoint.seq)
       workspaces.set(id, { ...initialWorkspace })
-      return run(id, fork, task, useWorkflow && workflow)
+      return run(id, fork, task, workflowToMount)
     }
 
     const baseline = await branch('baseline', false)
@@ -150,8 +160,21 @@ test('recovers from a silent DSH stop in the original turn without replaying com
     assert.ok(outcome(stalled).error.message.includes(pending))
     assert.ok(outcome(stalled).error.message.includes(completed))
 
+    const defaultOptimized = await branch('default-optimized', defaultWorkflow)
+    assert.equal(outcome(defaultOptimized).kind, 'completed')
+    assert.equal(steering(defaultOptimized).length, 1)
+    assert.equal(defaultOptimized.slice(checkpoint.seq + 1).filter(({ type }) => type === 'turn/start').length, 1)
+    assert.deepEqual(workspaces.get('default-optimized'), { migrated: true, selector: { readOnly: true } })
+    assert.deepEqual(requestContent('baseline'), requestContent('default-optimized'))
+
+    const defaultStalled = await branch('default-stalled', defaultWorkflow)
+    assert.equal(steering(defaultStalled).length, 1)
+    assert.equal(outcome(defaultStalled).kind, 'error')
+    assert.match(outcome(defaultStalled).error.message, /tool call in step 1 succeeded/)
+    assert.equal(steering(await branch('default-failed-tool', defaultWorkflow)).length, 0)
+
     for (const id of ['no-pending', 'visible', 'limited']) assert.equal(steering(await branch(id)).length, 0)
-    assert.equal(steering(await run('no-tool', undefined, task, workflow)).length, 0)
+    assert.equal(steering(await run('no-tool', undefined, task, defaultWorkflow)).length, 0)
     assert.deepEqual(reads, [['optimized', 2], ['stalled', 2], ['stalled', 2], ['no-pending', 2]])
     assert.deepEqual(migrations, ['source'])
   } finally {
