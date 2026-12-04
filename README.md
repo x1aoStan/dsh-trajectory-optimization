@@ -15,6 +15,20 @@
 | `breakToolLoop` | `./tool-loop` | 重复失败调用、无变化复查、反复 `wait` 空转死循环 | `tools/pre-execute` · `tools/execute` · `tools/result` · `agent/pre-step` | Agent 作用域 |
 | `resumeAfterSilentStop` | `./resume` | 工具执行成功后仅输出思考就静默结束回合 | `session/event` · `agent/turn-stopping` · `agent.steer` | Agent 作用域 |
 
+## 现象来源
+
+仓库中的各条钩子均对应 DeepSeek-V4.1-Flash-1017 在 DSH 运行过程中被公开观察到的轨迹退化现象：
+
+- **跳过试算 / 状态核对直接拍板或等待**（`verifyBeforeCommit` · `previewBeforeCommit`）
+  - [Karminski 对照实验与原始轨迹对比](https://github.com/karminski/deepseek-v4.1-flash-1017-issue-pov/blob/main/deepseek-flash-r19-vs-1017-behavior-comparison-2026-10-17.md)：路口调度中大量等待周期跳过 `dry_run_admit` 凭心算误判，并在本仓库无头 DSH 复现中再次验证。
+  - [DSH 驱动页面操作做视频实测](https://www.cnblogs.com/znlgis/p/23402179)：点击无反应时不先查询 DOM / 截图确认页面状态，而是顺着惯性盲目加大 `wait` 时长。
+- **工具调用空转死循环**（`breakToolLoop`）
+  - DSH 社区讨论中的高频卡死模式：[重复搜索 #6370](https://github.com/deepseek-ai/deepseek-harness/discussions/6370)、[重复验收 #12913](https://github.com/deepseek-ai/deepseek-harness/discussions/12913)、[重复等待 #14828](https://github.com/deepseek-ai/deepseek-harness/discussions/14828)。
+- **工具执行成功后静默早停**（`resumeAfterSilentStop`）
+  - DSH 社区讨论：[工具成功后只输出思考便 `stop` 结束回合 #11943](https://github.com/deepseek-ai/deepseek-harness/discussions/11943)。
+- **未读先改、绕过确认与压缩后遗忘**（`readBeforeEdit` · `confirmBeforeAction` · `reloadAfterCompaction`）
+  - 对应长程编辑与高危工具执行中基于 DSH 原生 [文件系统](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/filesystem.md)、[单次审批](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/approval.md) 与 [压缩事件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/compaction.md) 机制收口的防御需求。
+
 ## 快速开始
 
 从包根目录按需导入，或通过子路径单独引入：
