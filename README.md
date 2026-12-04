@@ -1,6 +1,28 @@
 # DSH 轨迹优化
 
-## 第一条 · 决策前补试算
+仓库提供三个可独立挂载的 DSH 钩子。每个钩子在当前 Agent 的执行流程里介入，后续模型请求继续使用原会话。
+
+## 通用入口
+
+将仓库作为本地依赖接入时，从包根目录导入所需的钩子。
+
+```js
+import {
+  verifyBeforeCommit,
+  reloadAfterCompaction,
+  confirmBeforeAction,
+} from 'dsh-trajectory-optimization'
+```
+
+| 钩子 | DSH 触发点 | 接入方提供的依据 |
+| --- | --- | --- |
+| `verifyBeforeCommit` | 目标动作派发前 | `rules` 配对执行工具和核对工具，`mapArgs` 从待执行参数得出核对入参。影响结论的状态在回合内可能变化时，通过 `readState` 提供状态标识和可用额度 |
+| `reloadAfterCompaction` | 成功压缩后的请求组装 | `readSources` 读取当前任务适用的正本并返回路径和内容 |
+| `confirmBeforeAction` | 受确认约束的工具派发前 | 用户已经约定的确认要求、特定工具名、根据实际入参描述动作范围的 `describeScope`，以及组合里可用的 DSH 审批渠道 |
+
+`verifyBeforeCommit` 省略 `readState` 时，以当前回合作为核对范围。回合内状态会变化的工作流应通过 `readState` 更新 `id`，让后续决策使用当前状态的核对结果。
+
+## 第一条接入样例 · 路口调度
 
 钩子挂在 DSH 的 `tools/pre-execute`。路口调度模拟中，`commit_schedule` 可以提交放行计划，也可以提交空计划等待。钩子根据该次调用的参数和当前路况，判断是否缺少相关试算。[路口调度原始轨迹对照](https://github.com/karminski/deepseek-v4.1-flash-1017-issue-pov/blob/main/deepseek-flash-r19-vs-1017-behavior-comparison-2026-10-17.md)
 
@@ -13,7 +35,7 @@
 在挂载 `commit_schedule` 和 `dry_run_admit` 的 DSH 组合中注册插件。
 
 ```js
-import { previewBeforeCommit } from './preview-before-commit.mjs'
+import { previewBeforeCommit } from 'dsh-trajectory-optimization/silicon-conductor'
 
 await ctx.plugin(previewBeforeCommit((agent) => activeDecisions.get(agent)))
 ```
@@ -46,7 +68,7 @@ npm.cmd test
 ```js
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { reloadAfterCompaction } from './reload-after-compaction.mjs'
+import { reloadAfterCompaction } from 'dsh-trajectory-optimization'
 
 await agentCtx.plugin(reloadAfterCompaction((agent) => {
   const root = agent.session.header.cwd
@@ -63,7 +85,7 @@ await agentCtx.plugin(reloadAfterCompaction((agent) => {
 用户已经要求某个动作须经确认时，在对应 Agent 的作用域挂载确认钩子。钩子在该工具派发前提交 DSH 原生审批，确认信息来自当前调用参数。批准只作用于这一调用，结果返回原会话。同批次受到确认约束的调用各自审批。[DSH 单次审批](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/approval.md)
 
 ```js
-import { confirmBeforeAction } from './confirm-before-action.mjs'
+import { confirmBeforeAction } from 'dsh-trajectory-optimization'
 
 await agentCtx.plugin(confirmBeforeAction({
   tool: 'simulate_publish',

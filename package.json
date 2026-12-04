@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./preview-before-commit.mjs",
+    ".": "./index.mjs",
     "./verify": "./verify-before-commit.mjs",
     "./reload": "./reload-after-compaction.mjs",
-    "./confirm": "./confirm-before-action.mjs"
+    "./confirm": "./confirm-before-action.mjs",
+    "./silicon-conductor": "./preview-before-commit.mjs"
   },
   "scripts": {
     "test": "node --test"

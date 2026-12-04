@@ -11,7 +11,7 @@ import systemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import tokenMeter from '@deepseek-ai/dsh-token-meter'
 import tools from '@deepseek-ai/dsh-tools'
-import { reloadAfterCompaction } from './reload-after-compaction.mjs'
+import { reloadAfterCompaction } from 'dsh-trajectory-optimization'
 
 const rule = 'Use the existing formatLabel function from src/labels.mjs.'
 const resume = 'Finish the report renderer.'

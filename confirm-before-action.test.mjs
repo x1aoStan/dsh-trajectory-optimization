@@ -11,7 +11,7 @@ import systemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import tools from '@deepseek-ai/dsh-tools'
 import approval from '@deepseek-ai/dsh-user-approval'
-import { confirmBeforeAction } from './confirm-before-action.mjs'
+import { confirmBeforeAction } from 'dsh-trajectory-optimization'
 
 const chosen = { target: 'staging', revision: 'rev-17' }
 const unapproved = { target: 'production', revision: 'rev-18' }

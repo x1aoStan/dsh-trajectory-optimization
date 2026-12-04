@@ -9,7 +9,7 @@ import sessionProjection from '@deepseek-ai/dsh-session-projection'
 import systemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import tools from '@deepseek-ai/dsh-tools'
-import { previewBeforeCommit } from './preview-before-commit.mjs'
+import { previewBeforeCommit } from 'dsh-trajectory-optimization/silicon-conductor'
 
 const observation = {
   currentTick: 73,

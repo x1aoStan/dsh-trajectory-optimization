@@ -9,7 +9,7 @@ import sessionProjection from '@deepseek-ai/dsh-session-projection'
 import systemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import tools from '@deepseek-ai/dsh-tools'
-import { verifyBeforeCommit } from './verify-before-commit.mjs'
+import { verifyBeforeCommit } from 'dsh-trajectory-optimization'
 
 class ScriptedDeployAdapter extends LlmAdapter {
   steps = 0
