@@ -6,4 +6,4 @@ export { breakToolLoop } from './break-tool-loop.mjs'
 export { readBeforeEdit } from './read-before-edit.mjs'
 
 // Preserve the original package-root import for existing integrations.
-export { previewBeforeCommit } from './preview-before-commit.mjs'
+export { previewBeforeCommit } from './adapters/preview-before-commit.mjs'

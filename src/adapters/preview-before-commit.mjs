@@ -1,4 +1,4 @@
-import { verifyBeforeCommit } from './verify-before-commit.mjs'
+import { verifyBeforeCommit } from '../verify-before-commit.mjs'
 
 export { verifyBeforeCommit }
 

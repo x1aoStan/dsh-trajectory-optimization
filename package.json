@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.mjs",
-    "./verify": "./verify-before-commit.mjs",
-    "./reload": "./reload-after-compaction.mjs",
-    "./confirm": "./confirm-before-action.mjs",
-    "./resume": "./resume-after-silent-stop.mjs",
-    "./tool-loop": "./break-tool-loop.mjs",
-    "./read-before-edit": "./read-before-edit.mjs",
-    "./silicon-conductor": "./preview-before-commit.mjs"
+    ".": "./src/index.mjs",
+    "./verify": "./src/verify-before-commit.mjs",
+    "./reload": "./src/reload-after-compaction.mjs",
+    "./confirm": "./src/confirm-before-action.mjs",
+    "./resume": "./src/resume-after-silent-stop.mjs",
+    "./tool-loop": "./src/break-tool-loop.mjs",
+    "./read-before-edit": "./src/read-before-edit.mjs",
+    "./silicon-conductor": "./src/adapters/preview-before-commit.mjs"
   },
   "scripts": {
     "test": "node --test"
