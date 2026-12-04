@@ -17,12 +17,29 @@ import {
 
 | 钩子 | DSH 触发点 | 接入方提供的依据 |
 | --- | --- | --- |
-| `verifyBeforeCommit` | 目标动作派发前 | `rules` 配对执行工具和核对工具，`mapArgs` 从待执行参数得出核对入参。影响结论的状态在回合内可能变化时，通过 `readState` 提供状态标识和可用额度 |
+| `verifyBeforeCommit` | 目标动作派发前 | `rules` 配对执行工具和核对工具。规则可选择自动代调或要求模型先核对，核对参数默认与提交参数相同 |
 | `reloadAfterCompaction` | 成功压缩后的请求组装 | `readSources` 读取当前任务适用的正本并返回路径和内容 |
 | `confirmBeforeAction` | 受确认约束的工具派发前 | 工具名、可选的参数谓词 `matchesArgs`、描述动作范围的 `describeScope`，以及可用的 DSH 审批渠道 |
 | `resumeAfterSilentStop` | 工具成功后，回合即将静默结束 | 默认使用当前回合的工具结果，可通过 `readPendingWork` 显式提供已完成和待完成的步骤 |
 
-`verifyBeforeCommit` 省略 `readState` 时，以当前回合作为核对范围。回合内状态会变化的工作流应通过 `readState` 更新 `id`，让后续决策使用当前状态的核对结果。
+## 第一条 · 提交前核对
+
+要让模型自行运行测试，可以在规则上设置 `mode: 'require-preview'`。下面的接法要求在提交代码前先调用 `run_tests({})`，并在后续模型步骤里根据该结果决定是否提交。
+
+```js
+await agentCtx.plugin(verifyBeforeCommit({
+  rules: [{
+    commitTool: 'commit_changes',
+    previewTool: 'run_tests',
+    mode: 'require-preview',
+    previewArgs: {},
+  }],
+}))
+```
+
+`previewArgs` 可以提供固定入参。省略时使用提交入参，参数需要转换时可通过 `mapArgs` 计算。碰到参数不匹配、核对工具不可用，或核对与提交出现在同一个模型步骤时，`require-preview` 会暂停提交。多条规则共用核对工具时，各规则独立规范化参数、判定结果和匹配提交。
+
+省略 `mode` 时保留自动代调。代调执行报错时，当步继续暂停，下一模型步骤可用原额度重试。省略 `readState` 时，以当前回合作为核对范围。回合内影响核对结果的状态会变化时，通过 `readState` 更新 `id`，让后续决策使用当前状态的核对结果。
 
 ## 第一条接入样例 · 路口调度
 

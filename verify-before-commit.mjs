@@ -15,6 +15,12 @@ function pause(reason, code = 'VERIFY_BEFORE_COMMIT') {
 const DEFAULT_MESSAGES = {
   waitSameStep: 'Action paused. Read the verification result from the current step before committing.',
   stateChanged: 'Action paused because state changed during verification. Inspect the latest state before retrying.',
+  invalidPreviewArgs: 'Action paused because the required verification arguments could not be determined.',
+  previewUnavailable: (previewTool) => `Action paused. The required verification tool ${previewTool} is unavailable. Report this blocker.`,
+  previewRequired: (previewTool, args) => [
+    `Action paused. Run ${previewTool} yourself and read its result in a separate step before retrying.`,
+    `${previewTool} args ${JSON.stringify(args)}`,
+  ].join('\n'),
   pauseWithEvidence: (previewTool, args, evidence) => [
     `Action paused. Review the ${previewTool} result before deciding whether to retry or abort.`,
     `${previewTool} args ${JSON.stringify(args)}`,
@@ -25,7 +31,8 @@ const DEFAULT_MESSAGES = {
 /**
  * Generic DSH trajectory-optimization plugin that intercepts commit/mutation tools
  * when no matching verification/preview tool call has been observed in an earlier
- * model step for the same decision state.
+ * model step for the same decision state. A rule with mode 'require-preview'
+ * asks the model to perform that verification without invoking the tool itself.
  */
 export function verifyBeforeCommit(options) {
   const {
@@ -38,6 +45,9 @@ export function verifyBeforeCommit(options) {
   const byCommitTool = new Map(rules.map((rule) => [rule.commitTool, rule]))
   const byPreviewTool = new Map()
   for (const rule of rules) {
+    if (rule.mode !== undefined && rule.mode !== 'auto' && rule.mode !== 'require-preview') {
+      throw new TypeError(`Unknown verification mode for ${rule.commitTool}: ${rule.mode}`)
+    }
     const list = byPreviewTool.get(rule.previewTool) ?? []
     list.push(rule)
     byPreviewTool.set(rule.previewTool, list)
@@ -63,7 +73,12 @@ export function verifyBeforeCommit(options) {
         const step = boundary.lastStepStartSeq
         let state = decisions.get(agent)
         if (state?.key !== key) {
-          state = { key, previews: [], interventions: 0, interventionStep: null }
+          state = {
+            key,
+            previews: new Map(rules.map((rule) => [rule, []])),
+            interventions: 0,
+            interventionStep: null,
+          }
           decisions.set(agent, state)
         }
         return { decision, state, step }
@@ -72,15 +87,15 @@ export function verifyBeforeCommit(options) {
       ctx.on('tools/result', (exec, result) => {
         const pending = pendingPreviews.get(exec.token)
         if (!pending) return
-        const recorded = pending.rule.isPreviewRecorded
-          ? pending.rule.isPreviewRecorded(result)
-          : !result.isError
-        if (!recorded) return
         const current = readState ? readState(exec.agent) : { id: pending.state.key }
-        if (current?.id === pending.state.key) {
-          pending.state.previews.push({
+        if (current?.id !== pending.state.key) return
+
+        for (const { rule, args } of pending.entries) {
+          const recorded = rule.isPreviewRecorded ? rule.isPreviewRecorded(result) : !result.isError
+          if (!recorded) continue
+          pending.state.previews.get(rule).push({
             tool: exec.name,
-            args: pending.args,
+            args,
             step: pending.step,
             value: result.value,
           })
@@ -96,45 +111,48 @@ export function verifyBeforeCommit(options) {
         if (!active) return next()
         const { decision, state, step } = active
         const input = exec.arguments
-        if (!isPlainObject(input)) return next()
 
-        if (previewRules) {
-          const rule = previewRules[0]
-          const args = rule.normalizePreviewArgs ? rule.normalizePreviewArgs(input) : input
-          pendingPreviews.set(exec.token, { rule, args, state, step })
-          if (!commitRule) return next()
+        if (previewRules && isPlainObject(input)) {
+          const entries = previewRules.map((rule) => ({
+            rule,
+            args: rule.normalizePreviewArgs ? rule.normalizePreviewArgs(input) : input,
+          }))
+          pendingPreviews.set(exec.token, { entries, state, step })
         }
 
         if (!commitRule) return next()
 
         const messages = { ...DEFAULT_MESSAGES, ...commitRule.messages }
+        const manual = commitRule.mode === 'require-preview'
+        if (!isPlainObject(input)) return manual ? pause(messages.invalidPreviewArgs, code) : next()
         if (state.interventionStep === step) {
           return pause(messages.waitSameStep, code)
         }
 
-        const previewArgs = commitRule.mapArgs(input, {
-          state: decision,
-          previews: state.previews,
-          agent: exec.agent,
-          toolSet: exec.toolSet,
-        })
-        if (!isPlainObject(previewArgs)) return next()
+        const previews = state.previews.get(commitRule)
+        const previewArgs = commitRule.mapArgs
+          ? commitRule.mapArgs(input, { state: decision, previews, agent: exec.agent, toolSet: exec.toolSet })
+          : commitRule.previewArgs ?? input
+        if (!isPlainObject(previewArgs)) return manual ? pause(messages.invalidPreviewArgs, code) : next()
 
-        const matches = (preview) => preview.tool === commitRule.previewTool && (
-          commitRule.matchPreview
-            ? commitRule.matchPreview(previewArgs, preview, input)
-            : isDeepStrictEqual(preview.args, previewArgs)
-        )
-        const matching = state.previews.filter(matches)
+        const matching = previews.filter((preview) => commitRule.matchPreview
+          ? commitRule.matchPreview(previewArgs, preview, input)
+          : isDeepStrictEqual(preview.args, previewArgs))
         if (matching.some((preview) => preview.step !== step)) return next()
         if (matching.length) return pause(messages.waitSameStep, code)
+
+        if (manual) {
+          if (!ctx.tools.executable(commitRule.previewTool, exec.agent, exec.toolSet)) {
+            return pause(messages.previewUnavailable(commitRule.previewTool), code)
+          }
+          return pause(messages.previewRequired(commitRule.previewTool, previewArgs), code)
+        }
 
         const maxInterventions = commitRule.maxInterventions ?? 1
         const quotaOk = decision.quotaRemaining === undefined || decision.quotaRemaining > 0
         if (state.interventions >= maxInterventions || !quotaOk) return next()
         if (!ctx.tools.executable(commitRule.previewTool, exec.agent, exec.toolSet)) return next()
 
-        state.interventions += 1
         state.interventionStep = step
         const { results } = await ctx.tools.execute({
           agent: exec.agent,
@@ -148,6 +166,7 @@ export function verifyBeforeCommit(options) {
           }],
         })
         const result = results[0].result
+        if (!result.isError) state.interventions += 1
         const after = readState ? readState(exec.agent) : { id: state.key }
         if (after?.id !== state.key) {
           return pause(messages.stateChanged, code)
