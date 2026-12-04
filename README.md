@@ -1,6 +1,6 @@
 # DSH 轨迹优化
 
-仓库提供三个可独立挂载的 DSH 钩子。每个钩子在当前 Agent 的执行流程里介入，后续模型请求继续使用原会话。
+仓库提供四个可独立挂载的 DSH 钩子。每个钩子在当前 Agent 的执行流程里介入，后续模型请求继续使用原会话。
 
 ## 通用入口
 
@@ -11,6 +11,7 @@ import {
   verifyBeforeCommit,
   reloadAfterCompaction,
   confirmBeforeAction,
+  resumeAfterSilentStop,
 } from 'dsh-trajectory-optimization'
 ```
 
@@ -19,6 +20,7 @@ import {
 | `verifyBeforeCommit` | 目标动作派发前 | `rules` 配对执行工具和核对工具，`mapArgs` 从待执行参数得出核对入参。影响结论的状态在回合内可能变化时，通过 `readState` 提供状态标识和可用额度 |
 | `reloadAfterCompaction` | 成功压缩后的请求组装 | `readSources` 读取当前任务适用的正本并返回路径和内容 |
 | `confirmBeforeAction` | 受确认约束的工具派发前 | 用户已经约定的确认要求、特定工具名、根据实际入参描述动作范围的 `describeScope`，以及组合里可用的 DSH 审批渠道 |
+| `resumeAfterSilentStop` | 工具成功后，回合即将静默结束 | `readPendingWork` 根据实际工作状态返回已完成和仍待完成的步骤 |
 
 `verifyBeforeCommit` 省略 `readState` 时，以当前回合作为核对范围。回合内状态会变化的工作流应通过 `readState` 更新 `id`，让后续决策使用当前状态的核对结果。
 
@@ -96,3 +98,19 @@ await agentCtx.plugin(confirmBeforeAction({
 接入层根据用户约定选择挂载时机和工具名。审批前展示的范围应包含目标、版本及影响动作的关键参数。接收确认使用组合里已挂载的 DSH 审批渠道。拒绝、取消和渠道缺失都会阻止执行。
 
 `npm.cmd test` 使用真实的 DSH 审批服务和执行循环。模拟审批分别处理两个发布调用，并检查原回合等待期间的副作用、两次审批各自的调用 ID、取消后的迟到批准，以及无审批渠道时的结果。
+
+## 第五条 · 工具成功后静默结束
+
+同一回合已有成功的工具结果，且最后一次模型调用以 `stop` 结束、只留下思考时，钩子在 `agent/turn-stopping` 读取已完成和待办状态。接入方确认仍有待办后，钩子通过 `steer` 通知模型按现有权限继续，当前会话和回合一起保留。第二次静默结束且仍有待办时，回合以错误结束，错误信息包含已完成和待办两部分。达到输出上限、请求出错和推理流持续空转各自按 DSH 原有路径处理。[DSH #11943](https://github.com/deepseek-ai/deepseek-harness/discussions/11943) · [DSH Agent 钩子](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/core/agent/README.md#intercept-or-observe-work-in-flight)
+
+```js
+import { resumeAfterSilentStop } from 'dsh-trajectory-optimization'
+
+await agentCtx.plugin(resumeAfterSilentStop((agent, { turn }) => {
+  return verifiedWork.get(agent)?.get(turn)
+}))
+```
+
+`verifiedWork` 由接入层根据工具结果和工作状态维护。对应回合有待办时返回 `{ completed, pending }`，两项均为非空描述。其余情况返回 `undefined`。回调也可异步读取状态，`signal` 随回合取消。
+
+回放测试从同一个迁移成功检查点分出对照组和接管组。两组接收到相同的会话内容和工作状态，模型故障由固定响应提供。测试验证了静默结束、同一回合恢复、迁移仅执行一次，以及接管后仍无进展时的显式失败。

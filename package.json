@@ -8,6 +8,7 @@
     "./verify": "./verify-before-commit.mjs",
     "./reload": "./reload-after-compaction.mjs",
     "./confirm": "./confirm-before-action.mjs",
+    "./resume": "./resume-after-silent-stop.mjs",
     "./silicon-conductor": "./preview-before-commit.mjs"
   },
   "scripts": {
