@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Trajectory guards",
+    "description": "Intercepts the common agent trajectory regressions in every session. Read-before-edit needs a read in an earlier step before write, edit, or delete, and rejects a file that changed since that read. The loop breaker denies the next equivalent grep, pwsh, or wait call at its limit, and ends the turn after three consecutive denied steps. The silent-stop guard steers a turn back once when the model stops after a successful tool step without a reply. Verify-before-commit, reload-after-compaction, and confirm-before-action ship disabled because they need this profile's tool names or file paths; enable them in cordis.patch.yml. Guards run in the Host, so they cover subagents too, and a resumed session must read a file again before editing it."
+  }
+}

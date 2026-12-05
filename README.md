@@ -188,6 +188,26 @@ await ctx.plugin(previewBeforeCommit((agent) => activeDecisions.get(agent)))
 
 放行计划按原参数试算；空计划优先试算预计在等待期间耗尽耐心的停线候选车（避开事故阻塞与已预约路线）。
 
+## 作为 DSH 插件安装
+
+本包自带 bundle 清单（`package.json` 的 `dsh.bundle.patch`），可以整包装进 DSH profile，无需另写包装层：
+
+- **插件面板**：Plugins → Add plugin，选择本目录。
+- **命令行 / `plugin_manager`**：`install_bundle` 的 `target` 指向本目录绝对路径。
+
+安装后 profile 里出现一行 `trajectory-guards`，其配置来自 [`cordis.patch.yml`](./cordis.patch.yml)：
+
+| 守卫 | 默认 | 说明 |
+| --- | --- | --- |
+| `readBeforeEdit` | 开 | 修改文件前需在更早步骤读过该文件，版本过期会被拒 |
+| `breakToolLoop` | 开 | `grep` 同错/同结果 3 次、`pwsh` 同错 3 次、`wait` 单回合 3 次后拦截下一次 |
+| `resumeAfterSilentStop` | 开 | 工具成功后只输出思考就 `stop` 时拉起一次 |
+| `verifyBeforeCommit` | 关 | 需写明 `commitTool` / `previewTool` |
+| `reloadAfterCompaction` | 关 | 需写明要重读的正本文件路径 |
+| `confirmBeforeAction` | 关 | 需指定要逐次审批的 `tool` |
+
+包根导出仍是上面那套库接口；`dsh-trajectory-optimization/plugin` 是给 Loader 用的插件入口（`apply(ctx, config)`），两者共用同一份实现。守卫挂在 Host 层，因此对子代理同样生效。
+
 ## 本地测试
 
 所有测试均直接运行在真实 DSH `0.2.2-rc.5` 的 Agent 循环、工具注册表、文件系统、压缩引擎与审批服务之上：

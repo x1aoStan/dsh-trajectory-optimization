@@ -1,0 +1,41 @@
+# Default guard set: the three guards that need no domain configuration.
+# Read https://github.com/deepseek-ai/deepseek-harness docs before editing:
+# `false` unmounts a guard, an object passes its options through.
+- insert:
+    - id: trajectory-guards
+      name: dsh-trajectory-optimization/plugin
+      config:
+        # Requires a read in an earlier step before write, edit, or delete.
+        readBeforeEdit:
+          readTools:
+            - read
+        # Denies the next equivalent call once a limit is reached.
+        breakToolLoop:
+          rules:
+            grep:
+              failureLimit: 3
+              unchangedLimit: 3
+            pwsh:
+              failureLimit: 3
+            wait:
+              maxCalls: 3
+          maxDenials: 3
+        # Steers a turn back once when it stops after a successful tool step.
+        resumeAfterSilentStop: true
+        # Enable once this profile names a commit tool and its preview tool:
+        # verifyBeforeCommit:
+        #   rules:
+        #     - commitTool: commit_changes
+        #       previewTool: run_tests
+        #       mode: require-preview
+        verifyBeforeCommit: false
+        # Enable with the canonical files to re-inject after a compaction:
+        # reloadAfterCompaction:
+        #   paths:
+        #     - docs/reporting.md
+        reloadAfterCompaction: false
+        # Enable with the tools that require per-call approval:
+        # confirmBeforeAction:
+        #   - tool: simulate_publish
+        #     scope: Publishing to production.
+        confirmBeforeAction: false
